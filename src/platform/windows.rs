@@ -1,0 +1,154 @@
+//! Windows: WebView2 events, the borderless window and the system browser.
+
+use std::{env, path::PathBuf};
+
+use tao::{
+    event_loop::EventLoopProxy,
+    platform::windows::{IconExtWindows, WindowBuilderExtWindows},
+    window::{Icon, WindowBuilder},
+};
+use webview2_com::{
+    AcceleratorKeyPressedEventHandler, ContainsFullScreenElementChangedEventHandler,
+    HistoryChangedEventHandler,
+    Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+    },
+};
+use windows::{
+    Win32::UI::{
+        Input::KeyboardAndMouse::{GetKeyState, VK_F9, VK_F11, VK_HOME, VK_MENU},
+        Shell::ShellExecuteW,
+        WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SW_SHOWNORMAL},
+    },
+    core::{BOOL, HSTRING, w},
+};
+use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+
+use crate::{
+    Action,
+    links::{Target, decide},
+};
+
+pub fn data_dir() -> Option<PathBuf> {
+    Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join("MiruroClient"))
+}
+
+pub fn show_error(error: &str) {
+    let text = HSTRING::from(format!(
+        "Miruro could not start.\n\n{error}\n\nCheck that the Microsoft Edge WebView2 Runtime is installed."
+    ));
+    unsafe { MessageBoxW(None, &text, w!("Miruro"), MB_OK | MB_ICONERROR) };
+}
+
+/// The app draws its own title bar; the shadow keeps native resizing.
+pub fn style_window(builder: WindowBuilder) -> WindowBuilder {
+    builder
+        .with_decorations(false)
+        .with_undecorated_shadow(true)
+        .with_window_icon(Icon::from_resource(1, None).ok())
+}
+
+/// Windows has no app menu: the title bar and shortcuts cover everything.
+pub fn create_menu(_: EventLoopProxy<Action>) -> wry::Result<()> {
+    Ok(())
+}
+
+pub fn filter_navigation(
+    builder: WebViewBuilder<'_>,
+    _: EventLoopProxy<Action>,
+) -> WebViewBuilder<'_> {
+    builder.with_navigation_handler(|url| match decide("page", &url) {
+        Target::Site | Target::SignIn => true,
+        Target::Browser => {
+            open_in_browser(&url);
+            false
+        }
+        Target::Blocked => url == "about:blank",
+    })
+}
+
+pub fn style_title_bar(builder: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
+    builder.with_browser_accelerator_keys(false)
+}
+
+pub fn watch_site(site: &WebView, proxy: EventLoopProxy<Action>) -> wry::Result<()> {
+    watch_history(site, proxy.clone())?;
+    watch_fullscreen(site, proxy.clone())?;
+    watch_shortcuts(site, proxy)
+}
+
+/// Keeps the back and forward buttons up to date.
+fn watch_history(webview: &WebView, proxy: EventLoopProxy<Action>) -> wry::Result<()> {
+    let handler = HistoryChangedEventHandler::create(Box::new(move |_, _| {
+        let _ = proxy.send_event(Action::Refresh);
+        Ok(())
+    }));
+    let mut token = 0;
+    unsafe { webview.webview().add_HistoryChanged(&handler, &mut token)? };
+    Ok(())
+}
+
+/// WebView2 only stretches a fullscreen video to its own window, so the app
+/// has to make that window cover the screen.
+fn watch_fullscreen(webview: &WebView, proxy: EventLoopProxy<Action>) -> wry::Result<()> {
+    let handler =
+        ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+            if let Some(sender) = sender {
+                let mut on = BOOL::default();
+                unsafe { sender.ContainsFullScreenElement(&mut on)? };
+                let _ = proxy.send_event(Action::PageFullscreen(on.as_bool()));
+            }
+            Ok(())
+        }));
+    let mut token = 0;
+    unsafe {
+        webview
+            .webview()
+            .add_ContainsFullScreenElementChanged(&handler, &mut token)?
+    };
+    Ok(())
+}
+
+/// Handled natively so the keys work even while an embedded player has focus.
+pub fn watch_shortcuts(webview: &WebView, proxy: EventLoopProxy<Action>) -> wry::Result<()> {
+    let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let (mut kind, mut key) = (Default::default(), 0);
+        unsafe {
+            args.KeyEventKind(&mut kind)?;
+            args.VirtualKey(&mut key)?;
+        }
+        if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+            && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
+        {
+            return Ok(());
+        }
+        let alt = unsafe { GetKeyState(VK_MENU.0.into()) } < 0;
+        let action = match key as u16 {
+            k if k == VK_F11.0 => Action::ToggleFullscreen,
+            k if k == VK_F9.0 => Action::TogglePin,
+            k if k == VK_HOME.0 && alt => Action::Home,
+            _ => return Ok(()),
+        };
+        unsafe { args.SetHandled(true)? };
+        let mut status = Default::default();
+        unsafe { args.PhysicalKeyStatus(&mut status)? };
+        if !status.WasKeyDown.as_bool() {
+            let _ = proxy.send_event(action);
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    unsafe {
+        webview
+            .controller()
+            .add_AcceleratorKeyPressed(&handler, &mut token)?
+    };
+    Ok(())
+}
+
+/// Only called with http(s) addresses that `classify` recognised.
+pub fn open_in_browser(url: &str) {
+    let url = HSTRING::from(url);
+    unsafe { ShellExecuteW(None, w!("open"), &url, None, None, SW_SHOWNORMAL) };
+}

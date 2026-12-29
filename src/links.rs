@@ -1,5 +1,7 @@
 //! Decides what happens to every page the site tries to open.
 
+use std::env;
+
 use url::Url;
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -47,6 +49,15 @@ pub fn classify(address: &str) -> Target {
     } else {
         Target::Blocked
     }
+}
+
+/// Classifies an address, printing the decision when MIRURO_LOG is set.
+pub fn decide(kind: &str, url: &str) -> Target {
+    let target = classify(url);
+    if env::var_os("MIRURO_LOG").is_some() {
+        eprintln!("{kind} {target:?} {url}");
+    }
+    target
 }
 
 /// Matches `miruro.<tld>` and its subdomains. The site changes TLD now and

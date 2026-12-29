@@ -36,6 +36,10 @@
   .window:hover { background: var(--hover); }
   #close:hover { background: #da373c; color: #fff; }
   .maximized .grow, body:not(.maximized) .shrink { display: none; }
+  /* macOS keeps its own close, minimize and zoom buttons on the left. */
+  .mac nav:first-of-type { padding-left: 76px; }
+  .mac nav:last-of-type { padding-right: 6px; }
+  .mac .window, .mac i, .mac #top { display: none; }
 </style>
 <body>
   <div id="top"></div>
@@ -59,6 +63,12 @@
 <script>
   const el = id => document.getElementById(id);
   const send = message => window.ipc.postMessage(message);
+
+  if (navigator.platform.startsWith("Mac")) {
+    document.documentElement.classList.add("mac");
+    el("home").title = "Home (⇧⌘H)";
+    el("pin").title = "Keep on top";
+  }
 
   for (const button of document.querySelectorAll("button")) {
     button.tabIndex = -1;

@@ -1,9 +1,11 @@
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon.ico");
-    winresource::WindowsResource::new()
-        .set_icon("assets/icon.ico")
-        .set("ProductName", "Miruro")
-        .set("FileDescription", "Miruro (unofficial client)")
-        .compile()
-        .expect("could not embed the icon");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        winresource::WindowsResource::new()
+            .set_icon("assets/icon.ico")
+            .set("ProductName", "Miruro")
+            .set("FileDescription", "Miruro (unofficial client)")
+            .compile()
+            .expect("could not embed the icon");
+    }
 }

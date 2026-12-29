@@ -1,7 +1,18 @@
 # Miruro desktop client (unofficial)
 
 A small Rust app that shows the Miruro website in its own window, using the
-WebView2 engine built into Windows 11. It is not affiliated with Miruro.
+browser engine built into the system: WebView2 on Windows, WebKit on macOS. It is
+not affiliated with Miruro.
+
+## Install
+
+Download `miruro.exe` (Windows) or `Miruro.dmg` (macOS 11 or later, Apple silicon
+and Intel) from the Releases page.
+
+The Mac app is not notarized by Apple, so macOS blocks it the first time. Open it
+once, then go to System Settings > Privacy & Security and click Open Anyway.
+
+## Features
 
 - Opens `miruro.moe`, which redirects to the current official domain.
 - Keeps its own sign-in, history and settings, separate from your browser.
@@ -9,14 +20,14 @@ WebView2 engine built into Windows 11. It is not affiliated with Miruro.
   inside pages.
 - Remembers the window's size and position.
 
-| Key | Action |
-| --- | --- |
-| F11 | Fullscreen on/off |
-| F9 | Keep window on top on/off |
-| Alt+Home | Home page |
-| Alt+Left / Alt+Right | Back / forward |
-| F5 | Reload |
-| Ctrl + / Ctrl - / Ctrl 0 | Zoom |
+| Windows | macOS | Action |
+| --- | --- | --- |
+| F11 | Ctrl+Cmd+F | Fullscreen on/off |
+| F9 | Shift+Cmd+T | Keep window on top on/off |
+| Alt+Home | Shift+Cmd+H | Home page |
+| Alt+Left / Alt+Right | Cmd+[ / Cmd+] | Back / forward |
+| F5 | Cmd+R | Reload |
+| Ctrl + / Ctrl - | Cmd + / Cmd - | Zoom |
 
 ## Build
 
@@ -24,15 +35,13 @@ WebView2 engine built into Windows 11. It is not affiliated with Miruro.
 
 The app is then `target\release\miruro.exe`, a single file you can move anywhere.
 
+On a Mac, `bash packaging/macos.sh` creates `dist/Miruro.dmg`.
+
 ## Release
 
 GitHub builds and tests every push to `main`. To publish a new version, change
-`version` in `Cargo.toml`, run `cargo build`, commit, then push a matching tag:
-
-    git tag v0.2.0
-    git push origin main v0.2.0
-
-The release then appears on GitHub with `miruro.exe` attached.
+`version` in `Cargo.toml`, run `cargo build` so `Cargo.lock` follows, then commit and
+push. When both builds pass, the release appears with `miruro.exe` and `Miruro.dmg`.
 
 ## Notes
 
@@ -48,6 +57,7 @@ domain and rebuild:
 
     $env:MIRURO_LOG=1; .\target\release\miruro.exe 2>&1 | Out-Host
 
-App data is in `%LOCALAPPDATA%\MiruroClient`.
+App data is in `%LOCALAPPDATA%\MiruroClient` on Windows. On macOS it is in
+`~/Library/Application Support/MiruroClient` and `~/Library/WebKit`.
 
 The Miruro name and logo belong to Miruro.

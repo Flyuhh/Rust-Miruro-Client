@@ -6,11 +6,9 @@ use tao::{
     event_loop::EventLoopProxy,
     window::Window,
 };
-use wry::{
-    NewWindowResponse, Rect, Result, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
-};
+use wry::{NewWindowResponse, Rect, Result, WebContext, WebView, WebViewBuilder};
 
-use crate::{Action, HEADER};
+use crate::{Action, HEADER, platform};
 
 pub type Rgb = (u8, u8, u8);
 
@@ -25,16 +23,16 @@ impl TitleBar {
         context: &mut WebContext,
         proxy: EventLoopProxy<Action>,
     ) -> Result<Self> {
-        WebViewBuilder::new_with_web_context(context)
+        let builder = WebViewBuilder::new_with_web_context(context)
             .with_background_color((HEADER.0, HEADER.1, HEADER.2, 255))
-            .with_browser_accelerator_keys(false)
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_ipc_handler(move |request| {
                 if let Some(action) = parse(request.body()) {
                     let _ = proxy.send_event(action);
                 }
             })
-            .with_html(include_str!("../assets/titlebar.html"))
+            .with_html(include_str!("../assets/titlebar.html"));
+        platform::style_title_bar(builder)
             .build_as_child(window)
             .map(Self)
     }
@@ -125,7 +123,15 @@ mod tests {
     #[test]
     fn accepts_only_colors_from_the_site() {
         assert_eq!(parse_color("rgb 14 14 14"), Some((14, 14, 14)));
-        for message in ["close", "", "rgb", "rgb 1 2", "rgb 1 2 3 4", "rgb 256 0 0", "rgb 1 2 x"] {
+        for message in [
+            "close",
+            "",
+            "rgb",
+            "rgb 1 2",
+            "rgb 1 2 3 4",
+            "rgb 256 0 0",
+            "rgb 1 2 x",
+        ] {
             assert_eq!(parse_color(message), None, "{message}");
         }
     }

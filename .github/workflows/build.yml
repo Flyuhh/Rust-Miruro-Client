@@ -1,51 +1,93 @@
 name: Build
 
-# Every push to main is built and tested.
-# Pushing a tag such as v0.2.0 also publishes a release with miruro.exe.
+# Every push to main builds and tests both apps. When the version in Cargo.toml
+# has no release yet, the same run also publishes one with the .exe and .dmg.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+permissions:
+  contents: read
+
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
     timeout-minutes: 30
-    permissions:
-      contents: write # needed to create the release
     steps:
       - uses: actions/checkout@v7
-
-      - name: Update Rust
-        run: rustup update stable --no-self-update
-
-      - name: Check that the tag matches Cargo.toml
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
-            exit 1
-          fi
-
-      - name: Test
-        run: cargo test --release --locked
-
-      - name: Build
-        run: cargo build --release --locked
-
+      - run: rustup update stable --no-self-update
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
       - uses: actions/upload-artifact@v7
         with:
-          name: miruro
           path: target/release/miruro.exe
+          archive: false
           if-no-files-found: error
 
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update
+      - run: cargo test --locked
+      - run: bash packaging/macos.sh
+      - name: Check that the app starts and stays open
+        run: |
+          open dist/dmg/Miruro.app
+          sleep 25
+          screencapture -x dist/screenshot.png || true
+          pgrep -x miruro
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/Miruro.dmg
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-screenshot
+          path: dist/screenshot.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  release:
+    needs: [windows, macos]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # needed to create the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check whether this version is already released
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          tags=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          if grep -qxF "v$version" <<< "$tags"; then
+            echo "v$version is already released; change the version in Cargo.toml to publish again."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v8
+        if: steps.version.outputs.new
+        with:
+          path: dist
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
+        if: steps.version.outputs.new
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" target/release/miruro.exe --verify-tag --generate-notes
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          mapfile -t files < <(find dist -type f \( -name miruro.exe -o -name Miruro.dmg \))
+          printf '%s\n' "${files[@]}"
+          [ "${#files[@]}" -eq 2 ]
+          gh release create "$TAG" "${files[@]}" --target "$GITHUB_SHA" --title "Miruro $TAG" --generate-notes
