@@ -6,8 +6,8 @@ not affiliated with Miruro.
 
 ## Install
 
-Download `miruro.exe` (Windows) or `Miruro.dmg` (macOS 11 or later, Apple silicon
-and Intel) from the Releases page.
+From the Releases page, download the `.exe` for Windows or the `.dmg` for macOS 11
+or later (Apple silicon and Intel).
 
 The Mac app is not notarized by Apple, so macOS blocks it the first time. Open it
 once, then go to System Settings > Privacy & Security and click Open Anyway.
@@ -41,7 +41,8 @@ On a Mac, `bash packaging/macos.sh` creates `dist/Miruro.dmg`.
 
 GitHub builds and tests every push to `main`. To publish a new version, change
 `version` in `Cargo.toml`, run `cargo build` so `Cargo.lock` follows, then commit and
-push. When both builds pass, the release appears with `miruro.exe` and `Miruro.dmg`.
+push. When both builds pass, the release appears with files named after the
+version, such as `Miruro-v0.2.0.exe` and `Miruro-v0.2.0.dmg`.
 
 ## Notes
 

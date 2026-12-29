@@ -87,7 +87,9 @@ jobs:
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          mapfile -t files < <(find dist -type f \( -name miruro.exe -o -name Miruro.dmg \))
-          printf '%s\n' "${files[@]}"
-          [ "${#files[@]}" -eq 2 ]
-          gh release create "$TAG" "${files[@]}" --target "$GITHUB_SHA" --title "Miruro $TAG" --generate-notes
+          exe="Miruro-$TAG.exe"
+          dmg="Miruro-$TAG.dmg"
+          find dist -type f -name miruro.exe -exec mv {} "$exe" \;
+          find dist -type f -name Miruro.dmg -exec mv {} "$dmg" \;
+          ls -l "$exe" "$dmg"
+          gh release create "$TAG" "$exe" "$dmg" --target "$GITHUB_SHA" --title "Miruro $TAG" --generate-notes
