@@ -151,6 +151,10 @@ fn run() -> Result<(), Box<dyn Error>> {
                         platform::sleep_if_quiet(site, proxy.clone());
                     } else {
                         platform::wake(site);
+                        // A hidden page cannot take focus, so it missed the window's.
+                        if window.is_focused() {
+                            let _ = site.focus();
+                        }
                     }
                 }
                 if cfg!(target_os = "macos") {
