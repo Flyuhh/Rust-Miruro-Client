@@ -12,7 +12,9 @@ use webview2_com::{
     HistoryChangedEventHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+        ICoreWebView2_3, ICoreWebView2_8,
     },
+    TrySuspendCompletedHandler,
 };
 use windows::{
     Win32::UI::{
@@ -20,9 +22,9 @@ use windows::{
         Shell::ShellExecuteW,
         WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SW_SHOWNORMAL},
     },
-    core::{BOOL, HSTRING, w},
+    core::{BOOL, HSTRING, Interface, w},
 };
-use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+use wry::{MemoryUsageLevel, WebView, WebViewBuilder, WebViewExtWindows};
 
 use crate::{
     Action,
@@ -67,8 +69,45 @@ pub fn filter_navigation(
     })
 }
 
-pub fn style_title_bar(builder: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
-    builder.with_browser_accelerator_keys(false)
+/// Asks the page whether a video is running, muted ones included, and sends
+/// `Action::Sleep` if not. Sound from embedded players is checked separately.
+pub fn sleep_if_quiet(site: &WebView, proxy: EventLoopProxy<Action>) {
+    if is_playing_audio(site) {
+        return;
+    }
+    let playing = "[...document.querySelectorAll('video, audio')].some(m => !m.paused)";
+    let _ = site.evaluate_script_with_callback(playing, move |playing| {
+        if playing == "false" {
+            let _ = proxy.send_event(Action::Sleep);
+        }
+    });
+}
+
+fn is_playing_audio(site: &WebView) -> bool {
+    let mut playing = BOOL::default();
+    let known = site
+        .webview()
+        .cast::<ICoreWebView2_8>()
+        .and_then(|core| unsafe { core.IsDocumentPlayingAudio(&mut playing) });
+    // Without an answer, assume something is playing and leave the page alone.
+    known.is_err() || playing.as_bool()
+}
+
+/// Pauses the page and lets the browser give its memory back to Windows.
+pub fn sleep(site: &WebView) {
+    let _ = site.set_memory_usage_level(MemoryUsageLevel::Low);
+    // Only a hidden page can be suspended.
+    let _ = site.set_visible(false);
+    if let Ok(core) = site.webview().cast::<ICoreWebView2_3>() {
+        let done = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+        let _ = unsafe { core.TrySuspend(&done) };
+    }
+}
+
+/// Showing the page again also resumes it.
+pub fn wake(site: &WebView) {
+    let _ = site.set_visible(true);
+    let _ = site.set_memory_usage_level(MemoryUsageLevel::Normal);
 }
 
 pub fn watch_site(site: &WebView, proxy: EventLoopProxy<Action>) -> wry::Result<()> {
@@ -110,7 +149,7 @@ fn watch_fullscreen(webview: &WebView, proxy: EventLoopProxy<Action>) -> wry::Re
 }
 
 /// Handled natively so the keys work even while an embedded player has focus.
-pub fn watch_shortcuts(webview: &WebView, proxy: EventLoopProxy<Action>) -> wry::Result<()> {
+fn watch_shortcuts(webview: &WebView, proxy: EventLoopProxy<Action>) -> wry::Result<()> {
     let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
         let (mut kind, mut key) = (Default::default(), 0);

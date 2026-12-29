@@ -19,6 +19,7 @@ once, then go to System Settings > Privacy & Security and click Open Anyway.
 - Blocks pop-up windows and redirects to unknown sites. It does not remove ads
   inside pages.
 - Remembers the window's size and position.
+- On Windows, frees memory while minimized, unless something is playing.
 
 | Windows | macOS | Action |
 | --- | --- | --- |
@@ -46,7 +47,7 @@ version, such as `Miruro-v0.2.0.exe` and `Miruro-v0.2.0.dmg`.
 
 ## Notes
 
-The title bar is `assets/titlebar.html`. Its background follows the colour at the
+The title bar is drawn natively, in `src/titlebar/`. Its background follows the colour at the
 top of the site, including theme changes.
 
 The site attaches pop-up ads to clicks. The app blocks the pop-up, but the click
