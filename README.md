@@ -40,10 +40,11 @@ On a Mac, `bash packaging/macos.sh` creates `dist/Miruro.dmg`.
 
 ## Release
 
-GitHub builds and tests every push to `main`. To publish a new version, change
-`version` in `Cargo.toml`, run `cargo build` so `Cargo.lock` follows, then commit and
-push. When both builds pass, the release appears with files named after the
-version, such as `Miruro-v0.2.0.exe` and `Miruro-v0.2.0.dmg`.
+Every push to `main` publishes a new release once both builds pass, with files
+named after the version, such as `Miruro-v0.3.1.exe` and `Miruro-v0.3.1.dmg`.
+
+The last number goes up by itself. To pick a version, such as 0.4.0, set `version`
+in `Cargo.toml`, run `cargo build` so `Cargo.lock` follows, and push.
 
 ## Notes
 
