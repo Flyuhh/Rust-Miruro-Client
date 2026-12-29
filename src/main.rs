@@ -15,9 +15,9 @@ use tao::{
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy},
-    window::{Fullscreen, ResizeDirection, Theme, Window, WindowBuilder},
+    window::{Fullscreen, Theme, Window, WindowBuilder},
 };
-use titlebar::{Rgb, TitleBar, parse_color};
+use titlebar::{Look, Rgb, TitleBar, parse_color};
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 /// Official address that redirects to whichever Miruro domain is current.
@@ -41,11 +41,11 @@ enum Action {
     Back,
     Forward,
     Reload,
-    Drag,
-    ResizeTop,
     Minimize,
     ToggleMaximize,
     Close,
+    /// Nothing is playing, so the page can sleep while the window is minimized.
+    Sleep,
     /// Something shown in the title bar may have changed.
     Refresh,
 }
@@ -67,8 +67,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let window = create_window(&event_loop, saved)?;
     let mut context = WebContext::new(Some(data_dir.join("browser")));
     let site = create_webview(&window, &mut context, event_loop.create_proxy())?;
-    let bar = TitleBar::new(&window, &mut context, event_loop.create_proxy())?;
-    platform::watch_shortcuts(bar.webview(), event_loop.create_proxy())?;
+    let look = Look::new("Miruro", HEADER, &site, &window);
+    let bar = TitleBar::new(&window, look, event_loop.create_proxy());
     bar.layout(&window, &site, false)?;
     let mut views = Some((site, bar));
     let mut title = String::from("Miruro");
@@ -78,6 +78,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut bounds_changed = false;
     let mut user_fullscreen = false;
     let mut page_fullscreen = false;
+    let mut minimized = false;
+    let proxy = event_loop.create_proxy();
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -88,13 +90,13 @@ fn run() -> Result<(), Box<dyn Error>> {
 
         match event {
             Event::UserEvent(action) => {
-                // Clicking the title bar takes keyboard focus from the site, which
-                // would break player shortcuts, so hand it straight back.
+                // Keep keyboard focus on the site so player shortcuts always work.
                 let from_page = matches!(
                     action,
                     Action::Title(_)
                         | Action::Color(_)
                         | Action::Refresh
+                        | Action::Sleep
                         | Action::PageFullscreen(_)
                 );
                 if !from_page {
@@ -118,19 +120,18 @@ fn run() -> Result<(), Box<dyn Error>> {
                     Action::Back => drop(site.go_back()),
                     Action::Forward => drop(site.go_forward()),
                     Action::Reload => drop(site.reload()),
-                    Action::Drag => drop(window.drag_window()),
-                    Action::ResizeTop => drop(window.drag_resize_window(ResizeDirection::North)),
                     Action::Minimize => window.set_minimized(true),
                     Action::ToggleMaximize => window.set_maximized(!window.is_maximized()),
                     Action::Close => close = true,
-                    Action::Refresh => {}
+                    Action::Sleep if minimized => platform::sleep(site),
+                    Action::Sleep | Action::Refresh => {}
                 }
                 let wanted = user_fullscreen || page_fullscreen;
                 if wanted != window.fullscreen().is_some() {
                     window.set_fullscreen(wanted.then_some(Fullscreen::Borderless(None)));
                     let _ = bar.layout(&window, site, wanted);
                 }
-                bar.update(&title, color, site, &window);
+                bar.update(Look::new(&title, color, site, &window));
             }
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::Moved(_) | WindowEvent::Resized(_) => bounds_changed = true,
@@ -144,12 +145,24 @@ fn run() -> Result<(), Box<dyn Error>> {
             // reports its new position before it reports being maximized.
             Event::MainEventsCleared if bounds_changed => {
                 bounds_changed = false;
+                if minimized != window.is_minimized() {
+                    minimized = !minimized;
+                    if minimized {
+                        platform::sleep_if_quiet(site, proxy.clone());
+                    } else {
+                        platform::wake(site);
+                        // A hidden page cannot take focus, so it missed the window's.
+                        if window.is_focused() {
+                            let _ = site.focus();
+                        }
+                    }
+                }
                 if cfg!(target_os = "macos") {
                     // The green window button changes this without asking us.
                     user_fullscreen = window.fullscreen().is_some();
                 }
                 let _ = bar.layout(&window, site, window.fullscreen().is_some());
-                bar.update(&title, color, site, &window);
+                bar.update(Look::new(&title, color, site, &window));
                 let normal = !window.is_maximized()
                     && !window.is_minimized()
                     && window.fullscreen().is_none();

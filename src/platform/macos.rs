@@ -139,16 +139,15 @@ pub fn filter_navigation(
         })
 }
 
-pub fn style_title_bar(builder: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
-    builder.with_accept_first_mouse(true)
-}
+/// macOS already slows down pages in minimized windows by itself.
+pub fn sleep_if_quiet(_: &WebView, _: EventLoopProxy<Action>) {}
+
+pub fn sleep(_: &WebView) {}
+
+pub fn wake(_: &WebView) {}
 
 /// WebKit handles fullscreen video itself and the menu handles shortcuts.
 pub fn watch_site(_: &WebView, _: EventLoopProxy<Action>) -> wry::Result<()> {
-    Ok(())
-}
-
-pub fn watch_shortcuts(_: &WebView, _: EventLoopProxy<Action>) -> wry::Result<()> {
     Ok(())
 }
 

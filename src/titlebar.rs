@@ -1,44 +1,65 @@
-//! The custom title bar: a small local page above the site. Only this page can
-//! send window commands; the website can only report its colour.
+//! The title bar above the site. It is drawn natively on each system instead of
+//! being a web page, which saves a whole browser process.
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(target_os = "macos")]
+use self::macos::NativeBar;
+#[cfg(windows)]
+use self::windows::NativeBar;
 
 use tao::{
     dpi::{PhysicalPosition, PhysicalSize},
     event_loop::EventLoopProxy,
     window::Window,
 };
-use wry::{NewWindowResponse, Rect, Result, WebContext, WebView, WebViewBuilder};
+use wry::{Rect, Result, WebView};
 
-use crate::{Action, HEADER, platform};
+use crate::Action;
 
 pub type Rgb = (u8, u8, u8);
 
 /// Height in logical pixels.
 const HEIGHT: f64 = 34.0;
 
-pub struct TitleBar(WebView);
+/// Everything the bar shows.
+#[derive(Clone, PartialEq)]
+pub struct Look {
+    pub title: String,
+    pub color: Rgb,
+    pub back: bool,
+    pub forward: bool,
+    pub pinned: bool,
+    pub maximized: bool,
+}
 
-impl TitleBar {
-    pub fn new(
-        window: &Window,
-        context: &mut WebContext,
-        proxy: EventLoopProxy<Action>,
-    ) -> Result<Self> {
-        let builder = WebViewBuilder::new_with_web_context(context)
-            .with_background_color((HEADER.0, HEADER.1, HEADER.2, 255))
-            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-            .with_ipc_handler(move |request| {
-                if let Some(action) = parse(request.body()) {
-                    let _ = proxy.send_event(action);
-                }
-            })
-            .with_html(include_str!("../assets/titlebar.html"));
-        platform::style_title_bar(builder)
-            .build_as_child(window)
-            .map(Self)
+impl Look {
+    pub fn new(title: &str, color: Rgb, site: &WebView, window: &Window) -> Self {
+        Self {
+            title: short_title(title).to_owned(),
+            color,
+            back: site.can_go_back().unwrap_or(false),
+            forward: site.can_go_forward().unwrap_or(false),
+            pinned: window.is_always_on_top(),
+            maximized: window.is_maximized(),
+        }
     }
 
-    pub fn webview(&self) -> &WebView {
-        &self.0
+    /// Light backgrounds need dark text and icons.
+    fn is_light(&self) -> bool {
+        let (r, g, b) = self.color;
+        0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b) > 140.0
+    }
+}
+
+pub struct TitleBar(NativeBar);
+
+impl TitleBar {
+    pub fn new(window: &Window, look: Look, proxy: EventLoopProxy<Action>) -> Self {
+        Self(NativeBar::new(window, look, proxy))
     }
 
     /// Places the bar above the site, or gives the site everything in fullscreen.
@@ -52,45 +73,16 @@ impl TitleBar {
         } else {
             ((HEIGHT * window.scale_factor()).round() as u32).min(size.height)
         };
-        self.0.set_visible(!fullscreen)?;
-        self.0.set_bounds(area(0, size.width, bar))?;
-        site.set_bounds(area(bar, size.width, size.height - bar))
+        self.0.set_height(bar);
+        site.set_bounds(Rect {
+            position: PhysicalPosition::new(0, bar as i32).into(),
+            size: PhysicalSize::new(size.width, size.height - bar).into(),
+        })
     }
 
-    pub fn update(&self, title: &str, (r, g, b): Rgb, site: &WebView, window: &Window) {
-        // Rust's debug form of a string is also a valid JavaScript literal.
-        let _ = self.0.evaluate_script(&format!(
-            "update({{color:[{r},{g},{b}],title:{:?},back:{},forward:{},pinned:{},maximized:{}}})",
-            short_title(title),
-            site.can_go_back().unwrap_or(false),
-            site.can_go_forward().unwrap_or(false),
-            window.is_always_on_top(),
-            window.is_maximized(),
-        ));
+    pub fn update(&self, look: Look) {
+        self.0.update(look);
     }
-}
-
-fn area(top: u32, width: u32, height: u32) -> Rect {
-    Rect {
-        position: PhysicalPosition::new(0, top as i32).into(),
-        size: PhysicalSize::new(width, height).into(),
-    }
-}
-
-fn parse(message: &str) -> Option<Action> {
-    Some(match message {
-        "ready" => Action::Refresh,
-        "back" => Action::Back,
-        "forward" => Action::Forward,
-        "home" => Action::Home,
-        "pin" => Action::TogglePin,
-        "drag" => Action::Drag,
-        "resize" => Action::ResizeTop,
-        "minimize" => Action::Minimize,
-        "maximize" => Action::ToggleMaximize,
-        "close" => Action::Close,
-        _ => return None,
-    })
 }
 
 /// Reads the "rgb r g b" message sent by `site-color.js`.
@@ -133,20 +125,6 @@ mod tests {
             "rgb 1 2 x",
         ] {
             assert_eq!(parse_color(message), None, "{message}");
-        }
-    }
-
-    #[test]
-    fn every_button_in_the_page_has_an_action() {
-        let page = include_str!("../assets/titlebar.html");
-        let ids: Vec<_> = page
-            .split("<button id=\"")
-            .skip(1)
-            .map(|rest| rest.split('"').next().unwrap())
-            .collect();
-        assert_eq!(ids.len(), 7);
-        for id in ids {
-            assert!(parse(id).is_some(), "{id}");
         }
     }
 }
