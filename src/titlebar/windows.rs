@@ -14,8 +14,8 @@ use windows::{
         Graphics::Gdi::*,
         UI::{
             Controls::{
-                TOOLTIPS_CLASSW, TTF_SUBCLASS, TTM_ADDTOOLW, TTM_NEWTOOLRECTW, TTS_ALWAYSTIP,
-                TTTOOLINFOW, WM_MOUSELEAVE,
+                SetWindowTheme, TOOLTIPS_CLASSW, TTF_SUBCLASS, TTM_ADDTOOLW, TTM_NEWTOOLRECTW,
+                TTS_ALWAYSTIP, TTTOOLINFOW, WM_MOUSELEAVE,
             },
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{
@@ -499,6 +499,7 @@ fn create_tooltips(hwnd: HWND) -> HWND {
     let Ok(window) = window else {
         return HWND::default();
     };
+    let _ = unsafe { SetWindowTheme(window, w!("DarkMode_Explorer"), None) };
     for (index, (button, ..)) in BUTTONS.iter().enumerate() {
         if let Some(text) = button.tooltip() {
             let text = HSTRING::from(unsafe { text.to_hstring() });
