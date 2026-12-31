@@ -1197,7 +1197,7 @@ dependencies = [
 
 [[package]]
 name = "miruro"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "muda",
  "objc2",
