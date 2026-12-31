@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod discord;
 mod links;
 #[cfg_attr(windows, path = "platform/windows.rs")]
 #[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
@@ -9,6 +10,7 @@ mod titlebar;
 
 use std::{error::Error, fs};
 
+use discord::{Presence, Watching, parse_watching};
 use links::{Target, decide};
 use state::WindowState;
 use tao::{
@@ -32,6 +34,8 @@ enum Action {
     Title(String),
     /// The colour at the top of the page changed.
     Color(Rgb),
+    /// The episode on the page started, stopped or jumped.
+    Watching(Option<Watching>),
     Open(String),
     Home,
     ToggleFullscreen,
@@ -79,6 +83,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut user_fullscreen = false;
     let mut page_fullscreen = false;
     let mut minimized = false;
+    let mut playing = false;
+    let presence = Presence::start();
     let proxy = event_loop.create_proxy();
 
     event_loop.run(move |event, _, control_flow| {
@@ -95,6 +101,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                     action,
                     Action::Title(_)
                         | Action::Color(_)
+                        | Action::Watching(_)
                         | Action::Refresh
                         | Action::Sleep
                         | Action::PageFullscreen(_)
@@ -108,6 +115,10 @@ fn run() -> Result<(), Box<dyn Error>> {
                         title = text;
                     }
                     Action::Color(rgb) => color = rgb,
+                    Action::Watching(watching) => {
+                        playing = watching.as_ref().is_some_and(|w| !w.paused);
+                        presence.show(watching);
+                    }
                     Action::Open(url) => drop(site.load_url(&url)),
                     Action::Home => drop(site.load_url(HOME)),
                     Action::TogglePin => window.set_always_on_top(!window.is_always_on_top()),
@@ -147,14 +158,14 @@ fn run() -> Result<(), Box<dyn Error>> {
                 bounds_changed = false;
                 if minimized != window.is_minimized() {
                     minimized = !minimized;
-                    if minimized {
-                        platform::sleep_if_quiet(site, proxy.clone());
-                    } else {
+                    if !minimized {
                         platform::wake(site);
                         // A hidden page cannot take focus, so it missed the window's.
                         if window.is_focused() {
                             let _ = site.focus();
                         }
+                    } else if !playing {
+                        platform::sleep_if_quiet(site, proxy.clone());
                     }
                 }
                 if cfg!(target_os = "macos") {
@@ -234,16 +245,20 @@ fn create_webview(
 ) -> Result<WebView, Box<dyn Error>> {
     let title_proxy = proxy.clone();
     let popup_proxy = proxy.clone();
-    let color_proxy = proxy.clone();
+    let page_proxy = proxy.clone();
 
     let builder = WebViewBuilder::new_with_web_context(context)
         .with_background_color(BACKGROUND)
         .with_hotkeys_zoom(true)
         .with_initialization_script_for_main_only(include_str!("../assets/site-color.js"), true)
+        .with_initialization_script_for_main_only(include_str!("../assets/now-playing.js"), false)
         .with_ipc_handler(move |request| {
-            // The site is untrusted: a colour is all it can send.
-            if let Some(rgb) = parse_color(request.body()) {
-                let _ = color_proxy.send_event(Action::Color(rgb));
+            // The site is untrusted: these are the only messages it can send.
+            let message = request.body();
+            if let Some(rgb) = parse_color(message) {
+                let _ = page_proxy.send_event(Action::Color(rgb));
+            } else if let Some(watching) = parse_watching(message) {
+                let _ = page_proxy.send_event(Action::Watching(watching));
             }
         })
         .with_document_title_changed_handler(move |title| {

@@ -1,5 +1,5 @@
 // Runs inside the site. Reports the colour at the very top of the page so the
-// title bar can match it. "rgb r g b" is the only message the app accepts.
+// title bar can match it, as "rgb r g b".
 (() => {
   let last = "";
   const report = () => {

@@ -19,6 +19,8 @@ once, then go to System Settings > Privacy & Security and click Open Anyway.
 - Blocks pop-up windows and redirects to unknown sites. It does not remove ads
   inside pages.
 - Remembers the window's size and position.
+- Shows the anime, season, episode and time on your Discord profile while Discord is
+  open. To hide it, turn off activity sharing in Discord's settings.
 - On Windows, frees memory while minimized, unless something is playing.
 
 | Windows | macOS | Action |
