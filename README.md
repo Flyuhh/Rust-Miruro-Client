@@ -52,8 +52,9 @@ version, such as `Miruro-v0.3.0.exe` and `Miruro-v0.3.0.dmg`.
 The title bar is drawn natively, in `src/titlebar/`. Its background follows the colour at the
 top of the site, including theme changes.
 
-The site attaches pop-up ads to clicks. The app blocks the pop-up, but the click
-is used up, so the first one or two clicks may need repeating.
+The site puts invisible layers over the page that turn a click into a pop-up ad. The
+app blocks the pop-up and lets the mouse pass through (`assets/click-through.js`). If
+the player needs a click before it reacts again, those layers have changed.
 
 If a legitimate link never works, its domain is probably not listed in
 `src/links.rs`. To see every decision, run this in PowerShell, then add the

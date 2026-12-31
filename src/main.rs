@@ -252,6 +252,7 @@ fn create_webview(
         .with_hotkeys_zoom(true)
         .with_initialization_script_for_main_only(include_str!("../assets/site-color.js"), true)
         .with_initialization_script_for_main_only(include_str!("../assets/now-playing.js"), false)
+        .with_initialization_script_for_main_only(include_str!("../assets/click-through.js"), false)
         .with_ipc_handler(move |request| {
             // The site is untrusted: these are the only messages it can send.
             let message = request.body();
