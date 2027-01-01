@@ -19,11 +19,12 @@ use super::{HEIGHT, Look, Rgb};
 use crate::Action;
 
 /// Symbol, description and tag of each button.
-const BUTTONS: [(&str, &str); 4] = [
+const BUTTONS: [(&str, &str); 5] = [
     ("chevron.left", "Back (⌘[)"),
     ("chevron.right", "Forward (⌘])"),
     ("house", "Home (⇧⌘H)"),
     ("pin", "Keep on top (⇧⌘T)"),
+    ("", "Download the new version"), // Has its own picture.
 ];
 const BUTTON_WIDTH: f64 = 32.0;
 /// Room for the close, minimize and zoom buttons.
@@ -70,7 +71,8 @@ define_class!(
                 0 => Action::Back,
                 1 => Action::Forward,
                 2 => Action::Home,
-                _ => Action::TogglePin,
+                3 => Action::TogglePin,
+                _ => Action::Download,
             });
         }
     }
@@ -84,7 +86,7 @@ impl BarView {
 
 pub struct NativeBar {
     view: Retained<BarView>,
-    buttons: [Retained<NSButton>; 4],
+    buttons: [Retained<NSButton>; 5],
     logo: Retained<NSImageView>,
     title: Retained<NSTextField>,
 }
@@ -99,7 +101,7 @@ impl NativeBar {
         let this = BarView::alloc(mtm).set_ivars(ivars);
         let view: Retained<BarView> = unsafe { msg_send![super(this), init] };
 
-        let buttons = std::array::from_fn(|index| {
+        let buttons: [Retained<NSButton>; 5] = std::array::from_fn(|index| {
             let (symbol, help) = BUTTONS[index];
             let target: &AnyObject = view.as_ref();
             let button = unsafe {
@@ -119,13 +121,11 @@ impl NativeBar {
             button
         });
 
+        let download = template(include_bytes!("../../assets/download.png"), 15.0);
+        buttons[4].setImage(download.as_deref());
+
         let logo = NSImageView::new(mtm);
-        let data = NSData::with_bytes(include_bytes!("../../assets/logo.png"));
-        if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
-            // A template image takes on the tint colour.
-            image.setTemplate(true);
-            logo.setImage(Some(&image));
-        }
+        logo.setImage(template(include_bytes!("../../assets/logo.png"), 18.0).as_deref());
         logo.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
         view.addSubview(&logo);
 
@@ -168,6 +168,7 @@ impl NativeBar {
         }
         self.buttons[0].setEnabled(look.back);
         self.buttons[1].setEnabled(look.forward);
+        self.buttons[4].setHidden(!look.update);
         self.logo.setContentTintColor(Some(&text));
         self.title.setTextColor(Some(&text));
         self.title.setStringValue(&NSString::from_str(&look.title));
@@ -194,13 +195,14 @@ impl NativeBar {
             WINDOW_BUTTONS + BUTTON_WIDTH,
             size.width - 6.0 - 2.0 * BUTTON_WIDTH,
             size.width - 6.0 - BUTTON_WIDTH,
+            size.width - 6.0 - 3.0 * BUTTON_WIDTH,
         ];
         for (button, left) in self.buttons.iter().zip(lefts) {
             button.setFrame(rect(left, 0.0, BUTTON_WIDTH, HEIGHT));
         }
 
         let (logo, gap) = (18.0, 8.0);
-        let margin = WINDOW_BUTTONS + 2.0 * BUTTON_WIDTH + 10.0;
+        let margin = WINDOW_BUTTONS + 3.0 * BUTTON_WIDTH + 10.0;
         let room = (size.width - 2.0 * margin - logo - gap).max(0.0);
         self.title.sizeToFit();
         let natural = self.title.frame().size;
@@ -230,6 +232,14 @@ fn rect(x: f64, y: f64, width: f64, height: f64) -> NSRect {
 fn color((r, g, b): Rgb) -> Retained<NSColor> {
     let part = |value: u8| f64::from(value) / 255.0;
     NSColor::colorWithSRGBRed_green_blue_alpha(part(r), part(g), part(b), 1.0)
+}
+
+/// A template image takes on the tint colour.
+fn template(png: &[u8], size: f64) -> Option<Retained<NSImage>> {
+    let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png))?;
+    image.setTemplate(true);
+    image.setSize(NSSize::new(size, size));
+    Some(image)
 }
 
 fn symbol_image(name: &str, description: &str) -> Option<Retained<NSImage>> {

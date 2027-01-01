@@ -30,6 +30,8 @@ const HEIGHT: f64 = 34.0;
 pub struct Look {
     pub title: String,
     pub color: Rgb,
+    /// A newer version can be downloaded.
+    pub update: bool,
     pub back: bool,
     pub forward: bool,
     pub pinned: bool,
@@ -37,10 +39,11 @@ pub struct Look {
 }
 
 impl Look {
-    pub fn new(title: &str, color: Rgb, site: &WebView, window: &Window) -> Self {
+    pub fn new(title: &str, color: Rgb, update: bool, site: &WebView, window: &Window) -> Self {
         Self {
             title: short_title(title).to_owned(),
             color,
+            update,
             back: site.can_go_back().unwrap_or(false),
             forward: site.can_go_forward().unwrap_or(false),
             pinned: window.is_always_on_top(),

@@ -151,7 +151,7 @@ pub fn watch_site(_: &WebView, _: EventLoopProxy<Action>) -> wry::Result<()> {
     Ok(())
 }
 
-/// Only called with http(s) addresses that `classify` recognised.
+/// Only called with our own download link or addresses that `classify` recognised.
 pub fn open_in_browser(url: &str) {
     let _ = Command::new("/usr/bin/open").arg(url).spawn();
 }

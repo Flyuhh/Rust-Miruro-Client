@@ -7,6 +7,7 @@ mod links;
 mod platform;
 mod state;
 mod titlebar;
+mod update;
 
 use std::{error::Error, fs};
 
@@ -20,6 +21,7 @@ use tao::{
     window::{Fullscreen, Theme, Window, WindowBuilder},
 };
 use titlebar::{Look, Rgb, TitleBar, parse_color};
+use update::Version;
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 /// Official address that redirects to whichever Miruro domain is current.
@@ -45,6 +47,10 @@ enum Action {
     Back,
     Forward,
     Reload,
+    /// A newer version of the app was released.
+    Update(Version),
+    /// Get that version.
+    Download,
     Minimize,
     ToggleMaximize,
     Close,
@@ -71,7 +77,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let window = create_window(&event_loop, saved)?;
     let mut context = WebContext::new(Some(data_dir.join("browser")));
     let site = create_webview(&window, &mut context, event_loop.create_proxy())?;
-    let look = Look::new("Miruro", HEADER, &site, &window);
+    let look = Look::new("Miruro", HEADER, false, &site, &window);
     let bar = TitleBar::new(&window, look, event_loop.create_proxy());
     bar.layout(&window, &site, false)?;
     let mut views = Some((site, bar));
@@ -86,6 +92,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut playing = false;
     let presence = Presence::start();
     let proxy = event_loop.create_proxy();
+    let mut newer: Option<Version> = None;
+    update::watch(event_loop.create_proxy());
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -102,6 +110,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                     Action::Title(_)
                         | Action::Color(_)
                         | Action::Watching(_)
+                        | Action::Update(_)
                         | Action::Refresh
                         | Action::Sleep
                         | Action::PageFullscreen(_)
@@ -131,6 +140,12 @@ fn run() -> Result<(), Box<dyn Error>> {
                     Action::Back => drop(site.go_back()),
                     Action::Forward => drop(site.go_forward()),
                     Action::Reload => drop(site.reload()),
+                    Action::Update(version) => newer = Some(version),
+                    Action::Download => {
+                        if let Some(version) = newer {
+                            platform::open_in_browser(&version.download_url());
+                        }
+                    }
                     Action::Minimize => window.set_minimized(true),
                     Action::ToggleMaximize => window.set_maximized(!window.is_maximized()),
                     Action::Close => close = true,
@@ -142,7 +157,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                     window.set_fullscreen(wanted.then_some(Fullscreen::Borderless(None)));
                     let _ = bar.layout(&window, site, wanted);
                 }
-                bar.update(Look::new(&title, color, site, &window));
+                bar.update(Look::new(&title, color, newer.is_some(), site, &window));
             }
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::Moved(_) | WindowEvent::Resized(_) => bounds_changed = true,
@@ -173,7 +188,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                     user_fullscreen = window.fullscreen().is_some();
                 }
                 let _ = bar.layout(&window, site, window.fullscreen().is_some());
-                bar.update(Look::new(&title, color, site, &window));
+                bar.update(Look::new(&title, color, newer.is_some(), site, &window));
                 let normal = !window.is_maximized()
                     && !window.is_minimized()
                     && window.fullscreen().is_none();

@@ -33,14 +33,16 @@ use super::{Look, Rgb};
 use crate::Action;
 
 const SUBCLASS_ID: usize = 0x4D49;
-/// The logo as 128 x 128 opacity values.
-const LOGO: &[u8; LOGO_SIZE * LOGO_SIZE] = include_bytes!("../../assets/logo.alpha");
-const LOGO_SIZE: usize = 128;
+/// Square pictures stored as one opacity value per pixel.
+const LOGO: &[u8; 128 * 128] = include_bytes!("../../assets/logo.alpha");
+/// Rounder than the icon font's own download icon.
+const DOWNLOAD: &[u8; 120 * 120] = include_bytes!("../../assets/download.alpha");
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Button {
     Back,
     Forward,
+    Download,
     Home,
     Pin,
     Minimize,
@@ -50,9 +52,10 @@ enum Button {
 
 /// Left edge and width of each button in logical pixels. Negative positions
 /// count from the right edge of the window.
-const BUTTONS: [(Button, i32, i32); 7] = [
+const BUTTONS: [(Button, i32, i32); 8] = [
     (Button::Back, 0, 32),
     (Button::Forward, 32, 32),
+    (Button::Download, -217, 32),
     (Button::Home, -185, 32),
     (Button::Pin, -153, 32),
     (Button::Minimize, -108, 36),
@@ -66,6 +69,7 @@ impl Button {
         Some(match self {
             Self::Back => w!("Back (Alt+Left)"),
             Self::Forward => w!("Forward (Alt+Right)"),
+            Self::Download => w!("Download the new version"),
             Self::Home => w!("Home (Alt+Home)"),
             Self::Pin => w!("Keep on top (F9)"),
             Self::Minimize => w!("Minimize"),
@@ -79,6 +83,7 @@ impl Button {
         match self {
             Self::Back => Action::Back,
             Self::Forward => Action::Forward,
+            Self::Download => Action::Download,
             Self::Home => Action::Home,
             Self::Pin => Action::TogglePin,
             Self::Minimize => Action::Minimize,
@@ -88,10 +93,11 @@ impl Button {
     }
 
     /// Characters of the icon font that ships with Windows.
-    fn glyph(self, look: &Look) -> u16 {
-        match self {
+    fn glyph(self, look: &Look) -> Option<u16> {
+        Some(match self {
             Self::Back => 0xE72B,
             Self::Forward => 0xE72A,
+            Self::Download => return None,
             Self::Home => 0xE80F,
             Self::Pin if look.pinned => 0xE841,
             Self::Pin => 0xE718,
@@ -99,7 +105,11 @@ impl Button {
             Self::Maximize if look.maximized => 0xE923,
             Self::Maximize => 0xE922,
             Self::Close => 0xE8BB,
-        }
+        })
+    }
+
+    fn visible(self, look: &Look) -> bool {
+        self != Self::Download || look.update
     }
 
     fn enabled(self, look: &Look) -> bool {
@@ -169,6 +179,7 @@ impl NativeBar {
     pub fn update(&self, look: Look) {
         if *self.0.look.borrow() != look {
             self.0.look.replace(look);
+            self.0.place_tooltips();
             self.0.redraw();
         }
     }
@@ -207,12 +218,17 @@ impl Bar {
         let _ = unsafe { InvalidateRect(Some(self.hwnd), Some(&self.area()), false) };
     }
 
+    /// The button shown at this distance from the left edge.
+    fn button(&self, x: i32) -> Option<Button> {
+        button_at(x, self.width(), self.dpi()).filter(|b| b.visible(&self.look.borrow()))
+    }
+
     /// The usable button at a point in client coordinates.
     fn hit(&self, x: i32, y: i32) -> Option<Button> {
         if !(0..self.height.get()).contains(&y) {
             return None;
         }
-        button_at(x, self.width(), self.dpi()).filter(|b| b.enabled(&self.look.borrow()))
+        self.button(x).filter(|b| b.enabled(&self.look.borrow()))
     }
 
     fn set_hover(&self, button: Option<Button>) {
@@ -240,14 +256,18 @@ impl Bar {
 
     fn place_tooltips(&self) {
         let (width, dpi) = (self.width(), self.dpi());
-        for (index, &(_, left, size)) in BUTTONS.iter().enumerate() {
+        for (index, &(button, left, size)) in BUTTONS.iter().enumerate() {
             let (left, right) = span(left, size, width, dpi);
             let mut tool = tool_info(self.hwnd, index);
             tool.rect = RECT {
                 left,
                 top: 0,
                 right,
-                bottom: self.height.get(),
+                bottom: if button.visible(&self.look.borrow()) {
+                    self.height.get()
+                } else {
+                    0
+                },
             };
             send_tool(self.tooltip, TTM_NEWTOOLRECTW, &tool);
         }
@@ -319,6 +339,9 @@ impl Bar {
             let frame_icons = font(name, 10, 400, dpi, ANTIALIASED_QUALITY);
             let previous = SelectObject(dc, icons.into());
             for &(button, left, width) in &BUTTONS {
+                if !button.visible(&look) {
+                    continue;
+                }
                 let (left, right) = span(left, width, area.right, dpi);
                 let mut rect = RECT {
                     left,
@@ -343,7 +366,14 @@ impl Bar {
                 SelectObject(dc, if framed { frame_icons } else { icons }.into());
                 SetTextColor(dc, colorref(color));
                 let flags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
-                DrawTextW(dc, &mut [button.glyph(&look)], &mut rect, flags);
+                if let Some(glyph) = button.glyph(&look) {
+                    DrawTextW(dc, &mut [glyph], &mut rect, flags);
+                } else {
+                    let size = scale(15, dpi);
+                    let (x, y) = ((left + right - size) / 2, (area.bottom - size) / 2);
+                    let _ = GdiFlush();
+                    draw_mask(DOWNLOAD, pixels, area.right, x, y, size, color);
+                }
             }
 
             let divider = span(DIVIDER, 1, area.right, dpi);
@@ -363,7 +393,8 @@ impl Bar {
             let mut size = SIZE::default();
             let _ = GetTextExtentPoint32W(dc, &title, &mut size);
             let (logo, gap) = (scale(18, dpi), scale(8, dpi));
-            let room = area.right - 2 * scale(195, dpi) - logo - gap;
+            let side = if look.update { 227 } else { 195 };
+            let room = area.right - 2 * scale(side, dpi) - logo - gap;
             if room > 0 {
                 let width = size.cx.min(room);
                 let left = (area.right - logo - gap - width) / 2;
@@ -376,7 +407,8 @@ impl Bar {
                 let flags = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
                 DrawTextW(dc, &mut title, &mut rect, flags);
                 let _ = GdiFlush();
-                draw_logo(
+                draw_mask(
+                    LOGO,
                     pixels,
                     area.right,
                     left,
@@ -394,15 +426,24 @@ impl Bar {
     }
 }
 
-/// Shrinks the logo by averaging, which keeps its thin whiskers smooth.
-fn draw_logo(pixels: &mut [u32], stride: i32, left: i32, top: i32, size: i32, color: Rgb) {
-    let edge = |i: i32| (i as usize * LOGO_SIZE) / size as usize;
+/// Shrinks a picture by averaging, which keeps thin lines smooth.
+fn draw_mask(
+    mask: &[u8],
+    pixels: &mut [u32],
+    stride: i32,
+    left: i32,
+    top: i32,
+    size: i32,
+    color: Rgb,
+) {
+    let side = mask.len().isqrt();
+    let edge = |i: i32| (i as usize * side) / size as usize;
     for y in 0..size {
         for x in 0..size {
             let (x0, x1) = (edge(x), edge(x + 1).max(edge(x) + 1));
             let (y0, y1) = (edge(y), edge(y + 1).max(edge(y) + 1));
             let sum: usize = (y0..y1)
-                .flat_map(|row| &LOGO[row * LOGO_SIZE + x0..row * LOGO_SIZE + x1])
+                .flat_map(|row| &mask[row * side + x0..row * side + x1])
                 .map(|&alpha| usize::from(alpha))
                 .sum();
             let alpha = sum as f64 / ((x1 - x0) * (y1 - y0) * 255) as f64;
@@ -560,7 +601,7 @@ unsafe extern "system" fn bar_proc(
             if result.0 as u32 != HTCLIENT || !(0..bar.height.get()).contains(&at.y) {
                 return result;
             }
-            let area = match button_at(at.x, bar.width(), bar.dpi()) {
+            let area = match bar.button(at.x) {
                 Some(Button::Maximize) => HTMAXBUTTON,
                 Some(_) => HTCLIENT,
                 None => HTCAPTION,
@@ -622,6 +663,7 @@ mod tests {
             assert_eq!(at(10), Some(Button::Back));
             assert_eq!(at(40), Some(Button::Forward));
             assert_eq!(at(500), None);
+            assert_eq!(at(1000 - 200), Some(Button::Download));
             assert_eq!(at(1000 - 170), Some(Button::Home));
             assert_eq!(at(1000 - 140), Some(Button::Pin));
             assert_eq!(at(1000 - 90), Some(Button::Minimize));

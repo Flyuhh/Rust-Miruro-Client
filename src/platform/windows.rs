@@ -186,7 +186,7 @@ fn watch_shortcuts(webview: &WebView, proxy: EventLoopProxy<Action>) -> wry::Res
     Ok(())
 }
 
-/// Only called with http(s) addresses that `classify` recognised.
+/// Only called with our own download link or addresses that `classify` recognised.
 pub fn open_in_browser(url: &str) {
     let url = HSTRING::from(url);
     unsafe { ShellExecuteW(None, w!("open"), &url, None, None, SW_SHOWNORMAL) };
