@@ -1,6 +1,6 @@
 [package]
 name = "miruro"
-version = "0.3.3"
+version = "0.3.4"
 edition = "2024"
 description = "Unofficial desktop window for the Miruro website"
 
@@ -24,6 +24,7 @@ windows = { version = "0.62", features = [
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 muda = { version = "0.22", default-features = false }
 objc2 = "0.6"
 objc2-app-kit = "0.3"

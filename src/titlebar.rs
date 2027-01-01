@@ -30,7 +30,7 @@ const HEIGHT: f64 = 34.0;
 pub struct Look {
     pub title: String,
     pub color: Rgb,
-    /// A newer version can be downloaded.
+    /// A newer version can be installed.
     pub update: bool,
     pub back: bool,
     pub forward: bool,

@@ -1,11 +1,15 @@
 //! Windows: WebView2 events, the borderless window and the system browser.
 
-use std::{env, path::PathBuf};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use tao::{
     event_loop::EventLoopProxy,
-    platform::windows::{IconExtWindows, WindowBuilderExtWindows},
-    window::{Icon, WindowBuilder},
+    platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
+    window::{Icon, Window, WindowBuilder},
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, ContainsFullScreenElementChangedEventHandler,
@@ -17,19 +21,31 @@ use webview2_com::{
     TrySuspendCompletedHandler,
 };
 use windows::{
+    Win32::Foundation::HWND,
     Win32::UI::{
+        Controls::{
+            TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TDF_ALLOW_DIALOG_CANCELLATION,
+            TDF_POSITION_RELATIVE_TO_WINDOW, TaskDialogIndirect,
+        },
         Input::KeyboardAndMouse::{GetKeyState, VK_F9, VK_F11, VK_HOME, VK_MENU},
         Shell::ShellExecuteW,
         WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SW_SHOWNORMAL},
     },
-    core::{BOOL, HSTRING, Interface, w},
+    core::{BOOL, HSTRING, Interface, PCWSTR, w},
 };
-use wry::{MemoryUsageLevel, WebView, WebViewBuilder, WebViewExtWindows};
+use wry::{MemoryUsageLevel, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use crate::{
     Action,
     links::{Target, decide},
+    update::Version,
 };
+
+/// The last one makes the JavaScript engine favour memory over peak speed, which
+/// saves about 50 MB. Setting any replaces wry's own, so those come first.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+    --autoplay-policy=no-user-gesture-required \
+    --js-flags=--optimize-for-size";
 
 pub fn data_dir() -> Option<PathBuf> {
     Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join("MiruroClient"))
@@ -40,6 +56,63 @@ pub fn show_error(error: &str) {
         "Miruro could not start.\n\n{error}\n\nCheck that the Microsoft Edge WebView2 Runtime is installed."
     ));
     unsafe { MessageBoxW(None, &text, w!("Miruro"), MB_OK | MB_ICONERROR) };
+}
+
+pub fn show_update_error(window: &Window, error: &str) {
+    let text = HSTRING::from(format!("Miruro could not be updated.\n\n{error}"));
+    let owner = HWND(window.hwnd() as _);
+    unsafe { MessageBoxW(Some(owner), &text, w!("Miruro"), MB_OK | MB_ICONERROR) };
+}
+
+/// Sends `Action::Install` if the user wants the new version now.
+pub fn ask_to_install(window: &Window, version: Version, proxy: EventLoopProxy<Action>) {
+    const INSTALL: i32 = 100;
+    const LATER: i32 = 101;
+    let heading = HSTRING::from(format!("Miruro {version} is ready"));
+    let button = |id, text| TASKDIALOG_BUTTON {
+        nButtonID: id,
+        pszButtonText: text,
+    };
+    let buttons = [
+        button(INSTALL, w!("Quit and install")),
+        button(LATER, w!("Later")),
+    ];
+    let config = TASKDIALOGCONFIG {
+        cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
+        hwndParent: HWND(window.hwnd() as _),
+        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW,
+        pszWindowTitle: w!("Miruro"),
+        pszMainInstruction: PCWSTR(heading.as_ptr()),
+        pszContent: w!(
+            "Miruro will close, update itself and open again.\nIf you choose Later, click the download button when you are ready."
+        ),
+        cButtons: buttons.len() as u32,
+        pButtons: buttons.as_ptr(),
+        nDefaultButton: INSTALL,
+        ..Default::default()
+    };
+    let mut choice = 0;
+    let shown = unsafe { TaskDialogIndirect(&config, Some(&mut choice), None, None) };
+    if shown.is_ok() && choice == INSTALL {
+        let _ = proxy.send_event(Action::Install);
+    }
+}
+
+/// The release is a single program, so there is nothing to unpack.
+pub fn unpack(download: &Path, _: &Path) -> io::Result<PathBuf> {
+    Ok(download.to_owned())
+}
+
+pub fn app_path() -> io::Result<PathBuf> {
+    env::current_exe()
+}
+
+pub fn copy_app(from: &Path, to: &Path) -> io::Result<()> {
+    fs::copy(from, to).map(drop)
+}
+
+pub fn start(app: &Path) -> io::Result<()> {
+    Command::new(app).spawn().map(drop)
 }
 
 /// The app draws its own title bar; the shadow keeps native resizing.
@@ -55,18 +128,21 @@ pub fn create_menu(_: EventLoopProxy<Action>) -> wry::Result<()> {
     Ok(())
 }
 
+/// Also the place where the browser options are set.
 pub fn filter_navigation(
     builder: WebViewBuilder<'_>,
     _: EventLoopProxy<Action>,
 ) -> WebViewBuilder<'_> {
-    builder.with_navigation_handler(|url| match decide("page", &url) {
-        Target::Site | Target::SignIn => true,
-        Target::Browser => {
-            open_in_browser(&url);
-            false
-        }
-        Target::Blocked => url == "about:blank",
-    })
+    builder
+        .with_additional_browser_args(BROWSER_ARGS)
+        .with_navigation_handler(|url| match decide("page", &url) {
+            Target::Site | Target::SignIn => true,
+            Target::Browser => {
+                open_in_browser(&url);
+                false
+            }
+            Target::Blocked => url == "about:blank",
+        })
 }
 
 /// Asks the page whether a video is running, muted ones included, and sends
@@ -186,7 +262,7 @@ fn watch_shortcuts(webview: &WebView, proxy: EventLoopProxy<Action>) -> wry::Res
     Ok(())
 }
 
-/// Only called with our own download link or addresses that `classify` recognised.
+/// Only called with addresses that `classify` recognised.
 pub fn open_in_browser(url: &str) {
     let url = HSTRING::from(url);
     unsafe { ShellExecuteW(None, w!("open"), &url, None, None, SW_SHOWNORMAL) };

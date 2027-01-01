@@ -9,7 +9,7 @@ mod state;
 mod titlebar;
 mod update;
 
-use std::{error::Error, fs};
+use std::{error::Error, fs, path::PathBuf};
 
 use discord::{Presence, Watching, parse_watching};
 use links::{Target, decide};
@@ -21,7 +21,7 @@ use tao::{
     window::{Fullscreen, Theme, Window, WindowBuilder},
 };
 use titlebar::{Look, Rgb, TitleBar, parse_color};
-use update::Version;
+use update::{Update, Version};
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 /// Official address that redirects to whichever Miruro domain is current.
@@ -49,8 +49,12 @@ enum Action {
     Reload,
     /// A newer version of the app was released.
     Update(Version),
-    /// Get that version.
+    /// The button for that version was clicked.
     Download,
+    /// That version is ready to install, or the reason it is not.
+    Downloaded(Version, Result<PathBuf, String>),
+    /// The user agreed to quit and install it.
+    Install,
     Minimize,
     ToggleMaximize,
     Close,
@@ -92,7 +96,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut playing = false;
     let presence = Presence::start();
     let proxy = event_loop.create_proxy();
-    let mut newer: Option<Version> = None;
+    let update_dir = data_dir.join("update");
+    let mut update = Update::None;
+    update::clean_up(update_dir.clone());
     update::watch(event_loop.create_proxy());
 
     event_loop.run(move |event, _, control_flow| {
@@ -101,6 +107,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         let _ = &context;
         let Some((site, bar)) = &views else { return };
         let mut close = false;
+        let mut restart = None;
 
         match event {
             Event::UserEvent(action) => {
@@ -111,6 +118,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                         | Action::Color(_)
                         | Action::Watching(_)
                         | Action::Update(_)
+                        | Action::Downloaded(..)
                         | Action::Refresh
                         | Action::Sleep
                         | Action::PageFullscreen(_)
@@ -140,10 +148,48 @@ fn run() -> Result<(), Box<dyn Error>> {
                     Action::Back => drop(site.go_back()),
                     Action::Forward => drop(site.go_forward()),
                     Action::Reload => drop(site.reload()),
-                    Action::Update(version) => newer = Some(version),
-                    Action::Download => {
-                        if let Some(version) = newer {
-                            platform::open_in_browser(&version.download_url());
+                    Action::Update(version) => update = Update::Available(version),
+                    Action::Download => match &update {
+                        Update::Available(version) => {
+                            let version = *version;
+                            update::download(version, update_dir.clone(), proxy.clone());
+                            update = Update::Downloading(version);
+                        }
+                        Update::Ready(version, _) => {
+                            platform::ask_to_install(&window, *version, proxy.clone());
+                        }
+                        Update::None | Update::Downloading(_) => {}
+                    },
+                    // Ignored if an even newer version came out meanwhile.
+                    Action::Downloaded(version, result) => {
+                        if matches!(update, Update::Downloading(wanted) if wanted == version) {
+                            match result {
+                                Ok(path) => {
+                                    update = Update::Ready(version, path);
+                                    // Otherwise the next click on the button asks.
+                                    if !window.is_minimized() {
+                                        platform::ask_to_install(&window, version, proxy.clone());
+                                    }
+                                }
+                                Err(error) => {
+                                    update = Update::Available(version);
+                                    platform::show_update_error(&window, &error);
+                                }
+                            }
+                        }
+                    }
+                    Action::Install => {
+                        if let Update::Ready(version, path) = &update {
+                            match update::install(path) {
+                                Ok(app) => {
+                                    restart = Some(app);
+                                    close = true;
+                                }
+                                Err(error) => {
+                                    update = Update::Available(*version);
+                                    platform::show_update_error(&window, &error.to_string());
+                                }
+                            }
                         }
                     }
                     Action::Minimize => window.set_minimized(true),
@@ -157,7 +203,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                     window.set_fullscreen(wanted.then_some(Fullscreen::Borderless(None)));
                     let _ = bar.layout(&window, site, wanted);
                 }
-                bar.update(Look::new(&title, color, newer.is_some(), site, &window));
+                bar.update(current_look(&title, color, &update, site, &window));
             }
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::Moved(_) | WindowEvent::Resized(_) => bounds_changed = true,
@@ -188,7 +234,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                     user_fullscreen = window.fullscreen().is_some();
                 }
                 let _ = bar.layout(&window, site, window.fullscreen().is_some());
-                bar.update(Look::new(&title, color, newer.is_some(), site, &window));
+                bar.update(current_look(&title, color, &update, site, &window));
                 let normal = !window.is_maximized()
                     && !window.is_minimized()
                     && window.fullscreen().is_none();
@@ -205,9 +251,23 @@ fn run() -> Result<(), Box<dyn Error>> {
             bounds.maximized = window.is_maximized();
             bounds.save(&state_file);
             views.take();
+            if let Some(app) = restart
+                && let Err(error) = platform::start(&app)
+            {
+                platform::show_error(&error.to_string());
+            }
             *control_flow = ControlFlow::Exit;
         }
     })
+}
+
+fn current_look(title: &str, color: Rgb, update: &Update, site: &WebView, window: &Window) -> Look {
+    let has_update = !matches!(update, Update::None);
+    if let Update::Downloading(version) = update {
+        let title = format!("Downloading Miruro {version}…");
+        return Look::new(&title, color, has_update, site, window);
+    }
+    Look::new(title, color, has_update, site, window)
 }
 
 fn create_window(

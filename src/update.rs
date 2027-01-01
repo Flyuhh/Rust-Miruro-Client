@@ -1,14 +1,30 @@
-//! Looks for a newer release on GitHub. Nothing is downloaded or installed
-//! until the user clicks the button in the title bar.
+//! Looks for a newer release on GitHub, downloads it when the user clicks the
+//! button in the title bar, and puts it in place of the running app.
 
-use std::{process::Command, thread, time::Duration};
+use std::{
+    ffi::OsStr,
+    fmt, fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+    thread,
+    time::Duration,
+};
 
 use tao::event_loop::EventLoopProxy;
 
-use crate::Action;
+use crate::{Action, platform};
 
 const RELEASES: &str = "https://github.com/Flyuhh/Rust-Miruro-Client/releases";
 const INTERVAL: Duration = Duration::from_secs(30 * 60);
+
+/// How far the update has come.
+pub enum Update {
+    None,
+    Available(Version),
+    Downloading(Version),
+    /// The new app is on disk, waiting to be installed.
+    Ready(Version, PathBuf),
+}
 
 /// Ordered by major, minor and patch number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -22,11 +38,17 @@ impl Version {
     }
 
     /// The file for this system, named by `.github/workflows/build.yml`.
-    pub fn download_url(self) -> String {
-        let [major, minor, patch] = self.0;
-        let tag = format!("v{major}.{minor}.{patch}");
+    fn download_url(self) -> String {
+        let tag = format!("v{self}");
         let extension = if cfg!(windows) { "exe" } else { "dmg" };
         format!("{RELEASES}/download/{tag}/Miruro-{tag}.{extension}")
+    }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [major, minor, patch] = self.0;
+        write!(f, "{major}.{minor}.{patch}")
     }
 }
 
@@ -45,6 +67,88 @@ pub fn watch(proxy: EventLoopProxy<Action>) {
             thread::sleep(INTERVAL);
         }
     });
+}
+
+/// Gets the new app into `folder` and reports when it can be installed.
+pub fn download(version: Version, folder: PathBuf, proxy: EventLoopProxy<Action>) {
+    thread::spawn(move || {
+        let result = fetch(version, &folder).map_err(|error| error.to_string());
+        let _ = proxy.send_event(Action::Downloaded(version, result));
+    });
+}
+
+fn fetch(version: Version, folder: &Path) -> io::Result<PathBuf> {
+    fs::create_dir_all(folder)?;
+    let file = folder.join("download");
+    let output = curl()
+        .ok_or_else(|| io::Error::other("curl was not found"))?
+        .args(["-q", "--silent", "--show-error", "--fail", "--location"])
+        .args(["--proto", "=https", "--connect-timeout", "20"])
+        .args(["--max-time", "600", "--output"])
+        .arg(&file)
+        .arg(version.download_url())
+        .output()?;
+    if !output.status.success() {
+        let reason = String::from_utf8_lossy(&output.stderr);
+        return Err(io::Error::other(reason.trim().to_owned()));
+    }
+    platform::unpack(&file, folder)
+}
+
+/// Replaces the running app and returns its path, so it can be started again.
+pub fn install(new: &Path) -> io::Result<PathBuf> {
+    let app = platform::app_path()?;
+    replace(&app, new)?;
+    Ok(app)
+}
+
+/// A running app cannot be overwritten, but it can be renamed. The old one is
+/// put back if the new one does not fit in its place.
+fn replace(app: &Path, new: &Path) -> io::Result<()> {
+    let (fresh, old) = (beside(app, ".new"), beside(app, ".old"));
+    remove(&fresh);
+    remove(&old);
+    let result = platform::copy_app(new, &fresh).and_then(|()| {
+        fs::rename(app, &old)?;
+        fs::rename(&fresh, app).inspect_err(|_| drop(fs::rename(&old, app)))
+    });
+    if result.is_err() {
+        remove(&fresh);
+    }
+    result
+}
+
+/// Removes what the last update left behind.
+pub fn clean_up(folder: PathBuf) {
+    thread::spawn(move || {
+        remove(&folder);
+        let Ok(app) = platform::app_path() else {
+            return;
+        };
+        let old = beside(&app, ".old");
+        // The previous version may still be closing.
+        for _ in 0..20 {
+            remove(&old);
+            if !old.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
+fn beside(app: &Path, suffix: &str) -> PathBuf {
+    let mut name = app.file_name().unwrap_or(OsStr::new("miruro")).to_owned();
+    name.push(suffix);
+    app.with_file_name(name)
+}
+
+fn remove(path: &Path) {
+    let _ = if path.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    };
 }
 
 /// "releases/latest" redirects to the newest release, whose address ends in its
@@ -109,5 +213,42 @@ mod tests {
     fn downloads_the_file_for_this_system() {
         let url = Version([0, 4, 1]).download_url();
         assert!(url.starts_with(&format!("{RELEASES}/download/v0.4.1/Miruro-v0.4.1.")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replaces_the_app_or_leaves_it_alone() {
+        let folder = std::env::temp_dir().join(format!("miruro-test-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (app, new) = (folder.join("miruro.exe"), folder.join("download"));
+        fs::write(&app, "old").unwrap();
+
+        assert!(replace(&app, &new).is_err());
+        assert_eq!(fs::read_to_string(&app).unwrap(), "old");
+
+        fs::write(&new, "new").unwrap();
+        replace(&app, &new).unwrap();
+        assert_eq!(fs::read_to_string(&app).unwrap(), "new");
+        assert!(!beside(&app, ".new").exists());
+        remove(&folder);
+    }
+
+    /// Run by the build with the disk image it just made and a copy of the app.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "needs a disk image"]
+    fn installs_from_the_disk_image() {
+        let path = |name| PathBuf::from(std::env::var_os(name).unwrap());
+        let (image, app) = (path("MIRURO_DMG"), path("MIRURO_APP"));
+        let folder = std::env::temp_dir().join("miruro update test");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(app.join("old version"), "").unwrap();
+
+        let new = platform::unpack(&image, &folder).unwrap();
+        replace(&app, &new).unwrap();
+        assert!(!app.join("old version").exists());
+        assert!(beside(&app, ".old").join("old version").exists());
+        platform::start(&app).unwrap();
+        remove(&folder);
     }
 }

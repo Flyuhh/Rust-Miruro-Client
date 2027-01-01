@@ -24,7 +24,7 @@ const BUTTONS: [(&str, &str); 5] = [
     ("chevron.right", "Forward (⌘])"),
     ("house", "Home (⇧⌘H)"),
     ("pin", "Keep on top (⇧⌘T)"),
-    ("", "Download the new version"), // Has its own picture.
+    ("", "Update Miruro"), // Has its own picture.
 ];
 const BUTTON_WIDTH: f64 = 32.0;
 /// Room for the close, minimize and zoom buttons.

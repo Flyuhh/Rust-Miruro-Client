@@ -69,7 +69,7 @@ impl Button {
         Some(match self {
             Self::Back => w!("Back (Alt+Left)"),
             Self::Forward => w!("Forward (Alt+Right)"),
-            Self::Download => w!("Download the new version"),
+            Self::Download => w!("Update Miruro"),
             Self::Home => w!("Home (Alt+Home)"),
             Self::Pin => w!("Keep on top (F9)"),
             Self::Minimize => w!("Minimize"),

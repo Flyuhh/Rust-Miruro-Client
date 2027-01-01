@@ -19,8 +19,9 @@ once, then go to System Settings > Privacy & Security and click Open Anyway.
 - Blocks pop-up windows and redirects to unknown sites. It does not remove ads
   inside pages.
 - Remembers the window's size and position.
-- Shows a download button next to Home when a newer version is released here. It
-  asks GitHub at start and every 30 minutes.
+- Shows a download button next to Home when a newer version is released here. One
+  click downloads it; then choose to quit and install it right away, or later. The
+  app asks GitHub at start and every 30 minutes.
 - Shows the anime, season, episode and time on your Discord profile while Discord is
   open. To hide it, turn off activity sharing in Discord's settings.
 - On Windows, frees memory while minimized, unless something is playing.
